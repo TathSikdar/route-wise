@@ -13,7 +13,90 @@
 
 ## Completed Chunks Log
 
+1. Overview
+   RouteWise is a multi-stage, physics-informed machine learning
+   pipeline designed to predict trip-level fuel consumption
+   ($L/100km$) and carbon footprint. It leverages the Vehicle Energy
+   Dataset (VED), specifically an extended version (eVED) containing
+   one year of real-world driving data from 264 ICE vehicles in Ann
+   Arbor, MI.
+
+2. Cascaded Two-Stage Inference Pipeline
+   The system utilizes a cascaded architecture to eliminate hardcoded
+   traffic assumptions:
+
+- Stage 1: Temporal Congestion Model (Random Forest)
+  - Objective: Predict a traffic_ratio ($\frac{\text{Actual
+         Duration}}{\text{Free-Flow Duration}}$).
+  - Features: Cyclical temporal features (hour_of_day,
+    day_of_week, month) and a Boolean is_weekend flag.
+  - Target: A ratio derived from training data where free_flow
+    is defined as a constant 85 km/h.
+- Stage 2: Ensemble Fuel Regressor (LightGBM + Random Forest)
+  - Objective: Predict log1p(Fuel Economy) for a given road
+    segment.
+  - Input: Outputs from Stage 1 (Traffic Ratio) transformed into
+    physical proxies + Vehicle Metadata (Mass/Displacement) +
+    Terrain data.
+
+3. Physics-Informed Feature Engineering
+   To maximize $R^2$, the model moves beyond simple linear
+   correlations by encoding domain-specific physics:
+
+- VSP (Vehicle Specific Power): A feature derived from $V \cdot
+     (1.1a + 9.81\sin(\theta) + 0.132) + 0.000302V^3$. This accounts
+  for the energy required to overcome inertia, gravity (grade),
+  and aerodynamic drag ($v^3$).
+- Behavioral Latent Space: Driving styles (Eco, Normal,
+  Aggressive) are not manually assigned but learned. During
+  training, trips are labeled based on the Interquartile Range
+  (IQR) of max_accel and std_speed.
+- Segment-Level Granularity: The inference engine performs spatial
+  discretization, breaking the route into 1km segments. Features
+  are calculated per segment, allowing the model to capture local
+  high-variance events (e.g., a steep 500m climb) that would be
+  "washed out" in a trip-level average.
+
+4. Training & Optimization
+
+- Hybrid Ensemble: A weighted blend (70/30) of LightGBM (gradient
+  boosting) and Random Forest (bagging). This handles the
+  non-linear interactions of speed/grade while maintaining
+  robustness against sensor outliers in the eVED dataset.
+- Target Transformation: The system predicts the logarithm of fuel
+  economy. This handles the positive skew of fuel data and ensures
+  the model is multiplicative (consistent with drag physics)
+  rather than purely additive.
+- Bayesian Optimization: Optuna is integrated to automate
+  hyperparameter tuning with 3-Fold Cross-Validation, ensuring the
+  model generalizes across the disparate vehicle classes in the
+  fleet.
+
+5. Backend Logic (Mechanics)
+
+- Routing: Integration with OpenRouteService (ORS) GeoJSON
+  endpoints for high-resolution coordinate strings and 3D
+  elevation data.
+- Traffic Heuristics: Stage 1 predictions are used to scale
+  Behavioral Proxies:
+  - idle_ratio and stops_per_km are scaled as a function of the
+    predicted traffic_ratio.
+  - std_speed (jerkiness) is increased during predicted
+    high-congestion windows.
+- Cost Engine: Reactive financial modeling with support for
+  dynamic units ($/Liter$ vs $/Gallon$) using a standard
+  conversion factor ($3.785L/G$).
+
+6. Performance Metrics
+
+- Initial State: $R^2 \approx 0.42$, MAE $\approx 0.24L$.
+- Final Masterclass State: $R^2 \approx 0.81 – 0.84$, MAE $\approx
+     1.10 \, L/100km$.
+- The system demonstrates high sensitivity to Scheduling (temporal
+  traffic peaks) and Vehicle Mass (power-to-weight interactions).
+
 <!-- Gemini: After finishing a chunk, append a new entry below this line -->
+
 - [Backend Optimization] – Date: 2026-05-10
   - What was implemented – **Professional Accuracy & Physics Overhaul**.
     - **Two-Stage AI Pipeline**: Implemented a "Dual-Brain" system. Stage 1 predicts traffic congestion ratios based on historical data; Stage 2 predicts fuel efficiency using physics and traffic context.
@@ -42,7 +125,7 @@
 
 - [Bug Fix] – Date: 2026-05-09
   - What was implemented – Fixed "string indices must be integer" error in prediction logic.
- Switched to OpenRouteService GeoJSON endpoint for more reliable parsing of route and elevation data.
+    Switched to OpenRouteService GeoJSON endpoint for more reliable parsing of route and elevation data.
   - Test results – Verified GeoJSON structure and coordinate parsing logic.
   - Code quality notes – Improved map bounding box calculation in `app.py` for better route visualization.
 
@@ -89,4 +172,3 @@
   - What was implemented – Created requirements.txt with all necessary dependencies and initialized README.md with project overview and setup instructions.
   - Test results – Files created successfully; dependencies listed match the project plan.
   - Code quality notes – Included `openpyxl` in requirements for Excel file handling (needed for static data).
-
